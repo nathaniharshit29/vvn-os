@@ -11,22 +11,17 @@ export async function createVpCtas(formData: FormData) {
 
   const titles = formData.getAll("title").map(String);
   const descriptions = formData.getAll("description").map(String);
-  const outcomes = formData.getAll("expectedOutcome").map(String);
-  const dueDates = formData.getAll("dueAt").map(String);
   const priorities = formData.getAll("priority").map(String);
 
   for (let index = 0; index < titles.length; index += 1) {
     const title = titles[index].trim();
     if (!title) continue;
 
-    const dueAtValue = dueDates[index] ?? "";
-    const dueAt = dueAtValue ? new Date(dueAtValue).toISOString() : null;
-
     const { error } = await supabase.rpc("create_vp_cta", {
       cta_title: title,
       cta_description: descriptions[index]?.trim() || null,
-      cta_expected_outcome: outcomes[index]?.trim() || null,
-      cta_due_at: dueAt,
+      cta_expected_outcome: null,
+      cta_due_at: null,
       cta_priority: priorities[index] ?? "medium",
       evidence_files: [],
     });

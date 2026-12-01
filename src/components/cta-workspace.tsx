@@ -28,7 +28,7 @@ export function CtaWorkspace({ role, ctas }: { role: "president" | "vp"; ctas: C
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [drafts, setDrafts] = useState([
-    { title: "", priority: "medium", description: "", dueAt: "", expectedOutcome: "" },
+    { title: "", priority: "medium", description: "" },
   ]);
 
   async function run(action: (formData: FormData) => Promise<void>, formData: FormData) {
@@ -57,7 +57,7 @@ export function CtaWorkspace({ role, ctas }: { role: "president" | "vp"; ctas: C
         <form action={(formData) => run(createVpCtas, formData)} className="rounded-2xl border border-slate-200 bg-white p-6">
           <div className="mb-5 flex items-start justify-between gap-4">
             <div><h2 className="text-lg font-bold">Submit weekly CTAs</h2><p className="text-sm text-slate-500">Add as many commitments as needed for this week.</p></div>
-            <button type="button" onClick={() => setDrafts(items => [...items, { title: "", priority: "medium", description: "", dueAt: "", expectedOutcome: "" }])} className="shrink-0 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">+ Add CTA</button>
+            <button type="button" onClick={() => setDrafts(items => [...items, { title: "", priority: "medium", description: "" }])} className="shrink-0 rounded-lg border border-blue-200 px-3 py-2 text-xs font-semibold text-blue-700">+ Add CTA</button>
           </div>
 
           <div className="space-y-4">
@@ -75,12 +75,6 @@ export function CtaWorkspace({ role, ctas }: { role: "president" | "vp"; ctas: C
                   </label>
                   <label className="text-sm font-semibold md:col-span-2">Work plan
                     <textarea name="description" rows={2} value={draft.description} onChange={e => setDrafts(items => items.map((item,itemIndex) => itemIndex === index ? {...item,description:e.target.value} : item))} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal" placeholder="Describe the work and expected steps." />
-                  </label>
-                  <label className="text-sm font-semibold">Due date
-                    <input name="dueAt" type="datetime-local" value={draft.dueAt} onChange={e => setDrafts(items => items.map((item,itemIndex) => itemIndex === index ? {...item,dueAt:e.target.value} : item))} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal" />
-                  </label>
-                  <label className="text-sm font-semibold">Expected measurable outcome
-                    <input name="expectedOutcome" value={draft.expectedOutcome} onChange={e => setDrafts(items => items.map((item,itemIndex) => itemIndex === index ? {...item,expectedOutcome:e.target.value} : item))} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 font-normal" placeholder="What result proves completion?" />
                   </label>
                 </div>
                 {drafts.length > 1 && <button type="button" onClick={() => setDrafts(items => items.filter((_,itemIndex) => itemIndex !== index))} className="mt-3 text-xs font-semibold text-red-600">Remove CTA</button>}
@@ -112,9 +106,6 @@ export function CtaWorkspace({ role, ctas }: { role: "president" | "vp"; ctas: C
               </div>
               <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{cta.status.replaceAll("_", " ")}</span>
             </div>
-
-            {cta.expected_outcome && <p className="mt-3 text-sm"><strong>Expected:</strong> {cta.expected_outcome}</p>}
-            {cta.due_at && <p className="mt-2 text-xs text-slate-400">Due {new Date(cta.due_at).toLocaleString("en-IN")}</p>}
 
             {role === "vp" && cta.status === "revision_requested" && (
               <div className="mt-4 border-t border-slate-100 pt-4">
