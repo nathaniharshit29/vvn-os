@@ -50,10 +50,12 @@ returns boolean
 language sql stable security definer
 set search_path=public
 as $$
-  select exists(
-    select 1 from public.user_roles
-    where user_id=auth.uid() and role='president'
-  );
+  select
+    coalesce((auth.jwt() -> 'app_metadata' ->> 'role') = 'president', false)
+    or exists(
+      select 1 from public.user_roles
+      where user_id=auth.uid() and role='president'
+    );
 $$;
 
 create or replace function public.current_portfolio_id()
@@ -831,3 +833,167 @@ grant usage on schema public to service_role;
 grant all privileges on all tables in schema public to service_role;
 grant all privileges on all sequences in schema public to service_role;
 grant all privileges on all functions in schema public to service_role;
+
+-- 30. CTA WORKFLOWS
+create or replace function public.is_cta_assignee(cta_id uuid)
+returns boolean
+language sql stable security definer
+set search_path=public
+as $$
+  select exists(
+    select 1 from public.cta_assignees
+    where cta_assignees.cta_id=is_cta_assignee.cta_id
+      and cta_assignees.user_id=auth.uid()
+  );
+$$;
+
+-- 31. VP WEEKLY CTA + EVIDENCE WORKFLOW
+create table if not exists public.cta_evidence (
+  id uuid primary key default gen_random_uuid(),
+  cta_id uuid not null references public.ctas(id) on delete cascade,
+  uploaded_by uuid not null references public.profiles(id),
+  file_name text not null,
+  file_type text,
+  file_size bigint,
+  storage_path text not null,
+  created_at timestamptz not null default now()
+);
+
+alter table public.cta_evidence enable row level security;
+
+create policy "evidence_read_assignee_or_president"
+on public.cta_evidence for select to authenticated
+using (
+  public.is_president()
+  or uploaded_by=auth.uid()
+  or public.is_cta_assignee(cta_id)
+);
+
+create policy "evidence_insert_assignee"
+on public.cta_evidence for insert to authenticated
+with check (
+  uploaded_by=auth.uid()
+  and public.is_cta_assignee(cta_id)
+);
+
+insert into storage.buckets (id,name,public,file_size_limit,allowed_mime_types)
+values (
+  'cta-evidence','cta-evidence',false,20971520,
+  array['application/pdf','image/png','image/jpeg','image/webp','image/gif','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.ms-excel','text/plain']
+)
+on conflict (id) do update set
+  public=excluded.public,
+  file_size_limit=excluded.file_size_limit,
+  allowed_mime_types=excluded.allowed_mime_types;
+
+create or replace function public.create_vp_cta(
+  cta_title text,
+  cta_description text,
+  cta_expected_outcome text,
+  cta_due_at timestamptz,
+  cta_priority text,
+  evidence_files jsonb default '[]'::jsonb
+)
+returns uuid
+language plpgsql
+security definer
+set search_path=public
+as $$
+declare
+  new_cta_id uuid;
+  vp_portfolio_id uuid;
+  evidence jsonb;
+begin
+  if coalesce((auth.jwt() -> 'app_metadata' ->> 'role'),'') <> 'vp'
+     and not exists(select 1 from public.user_roles where user_id=auth.uid() and role='vp') then
+    raise exception 'VP access required';
+  end if;
+
+  select portfolio_id into vp_portfolio_id
+  from public.user_roles
+  where user_id=auth.uid()
+  limit 1;
+
+  insert into public.profiles (id,full_name,email)
+  select id,
+         coalesce(raw_user_meta_data->>'full_name', split_part(email,'@',1)),
+         email
+  from auth.users
+  where id=auth.uid()
+  on conflict (id) do update set
+    full_name=excluded.full_name,
+    email=excluded.email,
+    updated_at=now();
+
+  insert into public.ctas (
+    title,description,cta_type,created_by,portfolio_id,priority,
+    status,expected_outcome,due_at,requires_approval
+  ) values (
+    cta_title,cta_description,'weekly_commitment',auth.uid(),vp_portfolio_id,cta_priority,
+    'submitted',cta_expected_outcome,cta_due_at,true
+  ) returning id into new_cta_id;
+
+  insert into public.cta_assignees (cta_id,user_id)
+  values (new_cta_id,auth.uid())
+  on conflict (cta_id,user_id) do nothing;
+
+  if evidence_files is not null then
+    for evidence in select * from jsonb_array_elements(evidence_files)
+    loop
+      insert into public.cta_evidence (
+        cta_id,uploaded_by,file_name,file_type,file_size,storage_path
+      ) values (
+        new_cta_id,
+        auth.uid(),
+        evidence->>'file_name',
+        evidence->>'file_type',
+        nullif(evidence->>'file_size','')::bigint,
+        evidence->>'storage_path'
+      );
+    end loop;
+  end if;
+
+  insert into public.cta_activity (cta_id,actor_id,action,new_value)
+  values (new_cta_id,auth.uid(),'submitted',jsonb_build_object('status','submitted'));
+
+  return new_cta_id;
+end;
+$$;
+
+revoke all on function public.create_vp_cta(text,text,text,timestamptz,text,jsonb) from public;
+grant execute on function public.create_vp_cta(text,text,text,timestamptz,text,jsonb) to authenticated;
+
+create or replace function public.review_cta(
+  cta_id uuid,
+  review_status text,
+  review_note text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path=public
+as $$
+declare
+  old_status text;
+begin
+  if not public.is_president() then
+    raise exception 'President access required';
+  end if;
+  if review_status not in ('under_review','revision_requested','completed','cancelled') then
+    raise exception 'Invalid review status';
+  end if;
+
+  select status into old_status from public.ctas where id=cta_id;
+  update public.ctas set status=review_status, updated_at=now() where id=cta_id;
+
+  insert into public.cta_activity (cta_id,actor_id,action,old_value,new_value)
+  values (
+    cta_id,auth.uid(),'presidential_review',
+    jsonb_build_object('status',old_status),
+    jsonb_build_object('status',review_status,'note',review_note)
+  );
+end;
+$$;
+
+revoke all on function public.review_cta(uuid,text,text) from public;
+grant execute on function public.review_cta(uuid,text,text) to authenticated;

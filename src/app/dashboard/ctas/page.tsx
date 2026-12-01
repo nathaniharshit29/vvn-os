@@ -1,2 +1,44 @@
 import { requireUser } from "@/lib/auth";
-export default async function Page(){await requireUser();return <section className="max-w-3xl rounded-2xl border border-slate-200 bg-white p-8"><p className="text-sm font-semibold text-blue-700">VVN OS MODULE</p><h1 className="mt-2 text-3xl font-bold">CTA Management</h1><p className="mt-3 text-slate-500">Create, assign and review presidential CTAs and weekly commitments.</p><div className="mt-7 rounded-xl bg-blue-50 p-4 text-sm text-blue-900">This module is included in the foundation navigation. Its database structure is prepared; interactive workflows will be implemented in the next development milestone.</div><a href="/dashboard" className="mt-6 inline-block text-sm font-semibold text-blue-700">← Back to dashboard</a></section>}
+import { createClient } from "@/lib/supabase/server";
+import { CtaWorkspace } from "@/components/cta-workspace";
+
+type CtaRow = {
+  id: string;
+  title: string;
+  description: string | null;
+  cta_type: string;
+  priority: string;
+  status: string;
+  expected_outcome: string | null;
+  due_at: string | null;
+  cta_assignees: { user_id: string }[];
+  cta_evidence?: never[];
+};
+
+export default async function Page() {
+  const user = await requireUser();
+  const supabase = await createClient();
+  let ctas: CtaRow[] = [];
+
+  if (user.role === "president") {
+    const { data, error } = await supabase
+      .from("ctas")
+      .select("id,title,description,cta_type,priority,status,expected_outcome,due_at,cta_assignees(user_id)")
+      .order("created_at", { ascending: false });
+
+    if (!error) ctas = (data as CtaRow[] | null) ?? [];
+  } else {
+    const { data, error } = await supabase
+      .from("cta_assignees")
+      .select("cta:ctas(id,title,description,cta_type,priority,status,expected_outcome,due_at,cta_assignees(user_id))")
+      .eq("user_id", user.id);
+
+    if (!error) {
+      ctas = ((data ?? [])
+        .map((row) => row.cta)
+        .flatMap((cta) => Array.isArray(cta) ? cta : cta ? [cta] : []) as CtaRow[]);
+    }
+  }
+
+  return <CtaWorkspace role={user.role} ctas={ctas} />;
+}
